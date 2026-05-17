@@ -5,6 +5,8 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from dotenv import load_dotenv
+from typing import Optional
+
 
 load_dotenv()
 logging.basicConfig(level=logging.INFO)
@@ -15,9 +17,8 @@ logger = logging.getLogger(__name__)
 
 class QueryRequest(BaseModel):
     question: str
-    ticker_filter: str = None   # optional — restrict to one company
+    ticker_filter: Optional[str] = None
     top_k: int = 8
-
 
 class ClaimResult(BaseModel):
     claim: str
@@ -86,8 +87,8 @@ app = FastAPI(
 # Allow React frontend to call this API
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000"],
-    allow_credentials=True,
+    allow_origins=["*"],
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
