@@ -24,6 +24,54 @@ If the model makes a claim the source documents contradict — it refuses to ans
 
 ---
 
+## Architecture
+
+```mermaid
+flowchart TB
+    subgraph offline["Offline: runs once"]
+        edgar["SEC EDGAR<br/>15 10-K filings"] --> loader["Loader<br/>strips HTML and XBRL"]
+        loader --> chunker["Semantic chunker"]
+        chunker --> embedder["OpenAI embeddings<br/>3072 dimensions"]
+    end
+    embedder --> pinecone[("Pinecone<br/>4,975 vectors")]
+    ui["React UI"] --> api["FastAPI<br/>POST /query"]
+    api --> retrieve
+    subgraph online["Online: every question"]
+        retrieve["Retrieve 20 chunks"] --> mmr["MMR rerank<br/>keep a varied 8"]
+        mmr --> llm["GPT-4o-mini<br/>answers with sources"]
+        llm --> nli["DeBERTa NLI<br/>checks every sentence"]
+    end
+    pinecone --> retrieve
+    nli -->|"verdict"| ui
+
+    classDef own fill:#dbeafe,stroke:#2563eb,color:#0f172a
+    classDef other fill:#f1f5f9,stroke:#64748b,color:#0f172a
+    class loader,chunker,retrieve,mmr,nli own
+    class edgar,embedder,pinecone,ui,api,llm other
+    style offline fill:transparent,stroke:#2563eb
+    style online fill:transparent,stroke:#2563eb
+```
+
+### How an answer is judged
+
+```mermaid
+flowchart TB
+    answer["Generated answer"] --> split["Split into sentences"]
+    split --> score["Compare each with the<br/>retrieved filing text"]
+    score --> bad{"Any sentence<br/>contradicted?"}
+    bad -->|"yes"| fail["FAIL<br/>refuse to answer"]
+    bad -->|"no"| good{"Any sentence<br/>supported?"}
+    good -->|"yes"| pass["PASS<br/>show the answer"]
+    good -->|"no"| warn["WARN<br/>show with a warning"]
+
+    classDef own fill:#dbeafe,stroke:#2563eb,color:#0f172a
+    classDef other fill:#f1f5f9,stroke:#64748b,color:#0f172a
+    class split,score,bad,good own
+    class answer,fail,pass,warn other
+```
+
+---
+
 ## Demo
 
 ```
@@ -41,43 +89,6 @@ Query: "NVIDIA's data center revenue was $500 billion in 2025"  ← fake
 
 Verdict: ✗ FAIL — Found 1 contradicted claim(s)
 Claim:   "$500 billion..."  →  CONTRADICTED (0.996)
-```
-
----
-
-## Architecture
-
-```
-OFFLINE  (runs once)
-─────────────────────────────────────────────────────
-SEC EDGAR  →  loader.py  →  chunker.py  →  embedder.py  →  Pinecone
-              XBRL strip    semantic         OpenAI           4,975
-              HTML clean    chunking         embedding        vectors
-
-ONLINE  (per query)
-─────────────────────────────────────────────────────
-User Query
-    │
-    ▼
-embed_query()           ← text-embedding-3-large (3072 dims)
-    │
-    ▼
-Pinecone ANN Search     ← top-20 candidates, cosine similarity
-    │
-    ▼
-MMR Reranking           ← 70% relevance + 30% diversity, top-8
-    │
-    ▼
-GPT-4o-mini             ← strict grounding prompt, source citation
-    │
-    ▼
-DeBERTa NLI Scoring     ← per-sentence: SUPPORTED / CONTRADICTED / UNVERIFIABLE
-    │
-    ▼
-FastAPI Response        ← verdict + claim results + usage stats
-    │
-    ▼
-React Frontend          ← dark/light theme, live pipeline animation
 ```
 
 ---
@@ -150,7 +161,6 @@ rag-sec-filings/
 │   ├── test_generation.py
 │   └── run_ingestion.py       # Full ingestion pipeline
 ├── data/raw/                  # SEC filings (gitignored)
-├── .env.example
 └── requirements.txt
 ```
 
@@ -176,11 +186,7 @@ pip install -r requirements.txt
 
 ### 2. Environment variables
 
-```bash
-cp .env.example .env
-```
-
-Fill in `.env`:
+Create a `.env` file in the project root:
 
 ```env
 OPENAI_API_KEY=sk-...
